@@ -29,6 +29,7 @@ type PropertyContext = {
   serializableClass: new (...args: any[]) => unknown
   instance: object
   value: unknown
+  onPropertyError?: (error: Error) => void
 }
 
 /**
@@ -95,6 +96,7 @@ export function deserializeInternal<T, U extends Array<unknown>>(
             serializableClass,
             instance: resultClass as object,
             value: undefined,
+            onPropertyError,
           })
       )
     )
@@ -164,7 +166,7 @@ const assertRequiredValue: PipeStep<PropertyContext> = (context) => {
 const assertValueMatchesType: PipeStep<PropertyContext> = (context) => {
   assertPropertyType({
     propName: context.propName,
-    propPath: context.propParams.path,
+    propPath: getEffectivePath(context.propParams, context.serializableClass),
     propValue: context.value,
     type: context.propParams.type,
     elementType: context.propParams.elementType,
@@ -195,7 +197,8 @@ const applyDefaultDeserialize: PipeStep<PropertyContext> = (context) => ({
     context.propParams.type,
     context.propParams.elementType,
     context.propName,
-    context.propParams.resolveType
+    context.propParams.resolveType,
+    context.onPropertyError
   ),
 })
 
@@ -221,7 +224,8 @@ function deserializeProperty(
   typeRef: JsonPropertyMetadata['type'],
   elementType?: JsonPropertyMetadata['elementType'],
   propName?: string,
-  resolveType?: JsonPropertyMetadata['resolveType']
+  resolveType?: JsonPropertyMetadata['resolveType'],
+  onPropertyError?: (error: Error) => void
 ) {
   const toType = resolveLazyType(typeRef)
   if (value === undefined || value === null || toType === undefined) {
@@ -229,7 +233,14 @@ function deserializeProperty(
   }
   if (Array.isArray(toType)) {
     return toType.map((toTypeItem, index) => {
-      return deserializeProperty(value[index], toTypeItem, undefined, propName)
+      return deserializeProperty(
+        value[index],
+        toTypeItem,
+        undefined,
+        propName,
+        undefined,
+        onPropertyError
+      )
     })
   }
   if (typeof toType === 'function') {
@@ -241,7 +252,7 @@ function deserializeProperty(
       case Types.Set: {
         assertIsArray(value, toType.name, propName)
         const values = value.map((item) =>
-          deserializeItem(item, elementType, resolveType)
+          deserializeItem(item, elementType, resolveType, onPropertyError)
         )
         return toType.name === Types.Set ? new Set(values) : values
       }
@@ -250,7 +261,7 @@ function deserializeProperty(
         return new Map(
           Object.entries(value).map(([key, item]) => [
             key,
-            deserializeItem(item, elementType, resolveType),
+            deserializeItem(item, elementType, resolveType, onPropertyError),
           ])
         )
       }
@@ -261,7 +272,12 @@ function deserializeProperty(
         assertIsObject(value, toType.name, propName)
         const dictionary: Record<string, unknown> = {}
         for (const [key, item] of Object.entries(value)) {
-          dictionary[key] = deserializeItem(item, elementType, resolveType)
+          dictionary[key] = deserializeItem(
+            item,
+            elementType,
+            resolveType,
+            onPropertyError
+          )
         }
         return dictionary
       }
@@ -279,22 +295,39 @@ function deserializeProperty(
           ...args: any[]
         ) => any
         return checkSerializable(concreteType)
-          ? deserialize(value as Record<string, unknown>, concreteType)
+          ? deserializeNested(
+              value as Record<string, unknown>,
+              concreteType,
+              onPropertyError
+            )
           : value
       }
     }
   }
 }
 
+function deserializeNested<T>(
+  json: Record<string, unknown>,
+  serializableClass: new (...args: any[]) => T,
+  onPropertyError?: (error: Error) => void
+): T {
+  return deserializeInternal(json, serializableClass, [], onPropertyError)
+}
+
 function deserializeItem(
   item: unknown,
   elementType?: JsonPropertyMetadata['elementType'],
-  resolveType?: JsonPropertyMetadata['resolveType']
+  resolveType?: JsonPropertyMetadata['resolveType'],
+  onPropertyError?: (error: Error) => void
 ) {
   const itemType = (resolveType?.(item) ?? resolveLazyType(elementType)) as
     (new (...args: any[]) => any) | undefined
   return checkSerializable(itemType)
-    ? deserialize(item as Record<string, unknown>, itemType)
+    ? deserializeNested(
+        item as Record<string, unknown>,
+        itemType,
+        onPropertyError
+      )
     : item
 }
 
