@@ -108,8 +108,9 @@ const applyAfterSerialize: PipeStep<PropertyContext> = (context) => ({
 
 const writeToJson: PipeStep<PropertyContext> = (context) => {
   if (context.propParams.paths) {
+    const values = context.value as unknown[] | null | undefined
     context.propParams.paths.forEach((path, index) => {
-      set(context.json, path, (context.value as unknown[])[index])
+      set(context.json, path, values == null ? values : values[index])
     })
   } else {
     set(
